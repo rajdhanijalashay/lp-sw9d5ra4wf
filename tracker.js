@@ -8,16 +8,16 @@ const N = PTS.length, prof = Uint8Array.from(atob(PROF), (c) => c.charCodeAt(0))
 export function createTracker({ video, container, camera, aspect }) {
   const finder = createFinder(aspect);
   let cv = null, cx = null;
-  let gw = 0, gh = 0, gray = null, shown = null, cur = null, q = 0, tries = 0, qual0 = 0, wired = false, fresh = true, idle = 0, state; // state: what was last returned, reused until the camera delivers a new frame
+  let rgb = null, count = 0, gw = 0, gh = 0, gray = null, shown = null, cur = null, q = 0, tries = 0, qual0 = 0, wired = false, fresh = true, idle = 0, state; // state: what was last returned, reused until the camera delivers a new frame
   const tpl = new Float32Array(TL), line = new Float32Array(64);
   function grab() {
     const v = video; if (!v || !v.videoWidth || v.readyState < 2) return false;
     if (!cv) { cv = document.createElement('canvas'); cx = cv.getContext('2d', { willReadFrequently: true }); }
     const s = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s);
     if (w !== gw || h !== gh) { gw = cv.width = w; gh = cv.height = h; gray = new Uint8Array(w * h); }
-    cx.drawImage(v, 0, 0, w, h); const d = cx.getImageData(0, 0, w, h).data; for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; return true;
+    cx.drawImage(v, 0, 0, w, h); const d = (rgb = cx.getImageData(0, 0, w, h).data); count++; for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8; return true;
   }
-  const px = (x, y) => { const ix = x | 0, iy = y | 0, fx = x - ix, fy = y - iy, k = iy * gw + ix; return (gray[k] * (1 - fx) + gray[k + 1] * fx) * (1 - fy) + (gray[k + gw] * (1 - fx) + gray[k + gw + 1] * fx) * fy; };
+  const px = (x, y) => { x -= 0.5; y -= 0.5; const ix = x | 0, iy = y | 0, fx = x - ix, fy = y - iy, k = iy * gw + ix; return (gray[k] * (1 - fx) + gray[k + 1] * fx) * (1 - fy) + (gray[k + gw] * (1 - fx) + gray[k + gw + 1] * fx) * fy; };
   // camera model in grab pixels: the page shows the video "cover"-cropped and centred, the 3D camera covers the container
   function model() { const el = container, W = el.clientWidth, H = el.clientHeight, k = Math.max(W / gw, H / gh), e = camera.projectionMatrix.elements; return { fx: (e[0] * W) / 2 / k, fy: (e[5] * H) / 2 / k, cx: gw / 2, cy: gh / 2 }; }
   let dark = false; const gains = new Float32Array(N), rows = new Float64Array(N * 12); // up to 9 jacobian columns, residual, weight
@@ -35,12 +35,15 @@ export function createTracker({ video, container, camera, aspect }) {
       const nu0 = C.cx - (C.fx * X2) / Z2 - u, nv0 = C.cy + (C.fy * Y2) / Z2 - v; let a = -tv, b = tu, along = a * nu0 + b * nv0; if (along < 0) { a = -a; b = -b; along = -along; }
       const ppu = along / e; if (ppu < 60) continue;                                   // pixels per painting width, across the edge
       const M = R + HALF + 1; if (u - M < 1 || v - M < 1 || u + M > gw - 3 || v + M > gh - 3) continue; seen++;
-      const st = 1 / ppu / STEP; let tm = 0; for (let k = 0; k < TL; k++) { let s = MID + (k - HALF) * st; s = s < 0 ? 0 : s > K - 1.001 ? K - 1.001 : s; const i0 = s | 0, f = s - i0, o = i * K + i0; tm += tpl[k] = prof[o] * (1 - f) + prof[o + 1] * f; }
-      tm /= TL; let tt = 0; for (let k = 0; k < TL; k++) { tpl[k] -= tm; tt += tpl[k] * tpl[k]; } if (tt < 25) continue;
-      const L = 2 * (R + HALF) + 1; for (let k = 0; k < L; k++) line[k] = px(u + a * (k - R - HALF), v + b * (k - R - HALF));
+      const st = 1 / ppu / STEP;
+      // keep the compared strip inside the print: what lies beyond its border is wall, not paint
+      const room = (sx, sy) => Math.min(sx > 1e-3 ? (0.496 - x) / sx : sx < -1e-3 ? (-0.496 - x) / sx : 9, sy > 1e-3 ? (aspect / 2 - 0.004 - y) / sy : sy < -1e-3 ? (0.004 - aspect / 2 - y) / sy : 9) * ppu;
+      const ka = HALF - Math.min(HALF, Math.floor(room(-nx, -ny) - 1)), kb = HALF + Math.min(HALF, Math.floor(room(nx, ny) - 1)), kn = kb - ka + 1; if (kn < 7 || ka > HALF - 1 || kb < HALF + 1) continue;
+      let tm = 0; for (let k = ka; k <= kb; k++) { let s = MID + (k - HALF) * st; s = s < 0 ? 0 : s > K - 1.001 ? K - 1.001 : s; const i0 = s | 0, f = s - i0, o = i * K + i0; tm += tpl[k] = prof[o] * (1 - f) + prof[o + 1] * f; }
+      tm /= kn; let tt = 0; for (let k = ka; k <= kb; k++) { tpl[k] -= tm; tt += tpl[k] * tpl[k]; } if (tt < 25) continue; const L = 2 * (R + HALF) + 1; for (let k = 0; k < L; k++) line[k] = px(u + a * (k - R - HALF), v + b * (k - R - HALF));
       if (dark && u - M > 4 && v - M > 4 && u + M < gw - 6 && v + M < gh - 6) for (const q of [-2.6, -1.3, 1.3, 2.6]) for (let k = 0; k < L; k++) line[k] += px(u + a * (k - R - HALF) + tu * q, v + b * (k - R - HALF) + tv * q);
       let best = -1, bi = 0, bg = 0, pl = 0, pr = 0, prev = -1, wantNext = false;
-      for (let o = 0; o <= 2 * R; o++) { let lm = 0; for (let k = 0; k < TL; k++) lm += line[o + k]; lm /= TL; let ll = 0, lt = 0; for (let k = 0; k < TL; k++) { const d = line[o + k] - lm; ll += d * d; lt += d * tpl[k]; } const c = ll > 3 ? lt / Math.sqrt(ll * tt) : 0, sc = c - 0.006 * Math.abs(o - R); if (wantNext) { pr = c; wantNext = false; } if (sc > best) { best = sc; bi = o; bg = lt / tt; pl = prev; wantNext = true; pr = c; } prev = c; }
+      for (let o = 0; o <= 2 * R; o++) { let lm = 0; for (let k = ka; k <= kb; k++) lm += line[o + k]; lm /= kn; let ll = 0, lt = 0; for (let k = ka; k <= kb; k++) { const d = line[o + k] - lm; ll += d * d; lt += d * tpl[k]; } const c = ll > 3 ? lt / Math.sqrt(ll * tt) : 0, sc = c - 0.006 * Math.abs(o - R); if (wantNext) { pr = c; wantNext = false; } if (sc > best) { best = sc; bi = o; bg = lt / tt; pl = prev; wantNext = true; pr = c; } prev = c; }
       const peak = best + 0.006 * Math.abs(bi - R); if (peak < 0.8 || bg <= 0 || bi === 0 || bi === 2 * R) continue; const den = pl - 2 * peak + pr, sub = den < -1e-4 ? Math.max(-0.5, Math.min(0.5, (0.5 * (pl - pr)) / den)) : 0, d = bi - R + sub;
       // d(u,v)/d(pose): small rotation w about the camera and translation t (scaled by depth)
       const iz = 1 / Z, ux = -C.fx * iz, uz = C.fx * X * iz * iz, vy = C.fy * iz, vz = -C.fy * Y * iz * iz, gX = a * ux, gY = b * vy, gZ = a * uz + b * vz, D = -m[14], r = n * 12;
@@ -85,6 +88,8 @@ export function createTracker({ video, container, camera, aspect }) {
   const follow = () => { if (!shown) shown = cur.slice(); else { const C = model(), g = gap(shown, cur, C), k = Math.min(1, 0.3 + g * 0.4); shown = shown.map((v, i) => v + (cur[i] - v) * k); } }; // calm when still, immediate when moving
   return {
     get quality() { return q; },
+    // the camera frame behind the current pose (for match.js)
+    get frame() { return cur && !misses ? { rgb, gray, gw, gh, m: cur, C: model(), n: count } : null; }, get raw() { return { gray, gw, gh }; },
     coarse: null, // set by the MindAR backup: a rough pose (16 numbers) or null
     useFinder: true,
     _test(g, w, h) { gray = g; gw = w; gh = h; light(); return { solve, qual, hypo, corners, TILT, accept, FIND }; },
