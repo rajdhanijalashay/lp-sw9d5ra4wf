@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Lift: preview</title>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<style>
+  html,body{margin:0;height:100%;background:#16303f;color:#e9d3bc;font:14px/1.4 system-ui,sans-serif;overflow:hidden}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+  canvas{display:block} .bar{display:flex;gap:12px;align-items:center;width:min(92vw,640px)} input{flex:1;accent-color:#d9632e}
+  button{background:#d9632e;color:#fff3e4;border:0;border-radius:999px;padding:8px 16px;font-weight:600}
+  body.bare .bar{display:none}
+</style></head>
+<body><div id="wrap"><canvas id="c"></canvas><div class="bar"><button id="play">Pause</button><input id="seek" type="range" min="0" max="30" step="0.01" value="0"><button id="snd">Sound</button></div></div>
+<script type="module">
+import * as THREE from 'three';
+import { createMural, ASPECT, DUR } from './mural.js';
+import { createAudio } from './audio.js';
+const q = new URLSearchParams(location.search), $ = (i) => document.getElementById(i);
+if (q.has('bare')) document.body.classList.add('bare');
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, preserveDrawingBuffer: true }); renderer.outputColorSpace = THREE.SRGBColorSpace;
+const cam = new THREE.OrthographicCamera(-0.5, 0.5, ASPECT / 2, -ASPECT / 2, -1, 1), scene = new THREE.Scene();
+const mural = await createMural({}); scene.add(mural.group); if (q.has('sil')) mural.uniforms.uSil.value = 1;
+function fit() { const bar = q.has('bare') ? 0 : 70, h = Math.min(innerHeight - bar, innerWidth * ASPECT), w = h / ASPECT; renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(Math.round(w), Math.round(h)); }
+addEventListener('resize', fit); fit();
+let t = parseFloat(q.get('t') || '0'), play = !q.has('t'), last = performance.now(); const audio = createAudio(mural.show.events); window.__audio = audio;
+$('seek').max = DUR; $('seek').oninput = (e) => { t = +e.target.value; audio.reset(); }; $('play').onclick = () => { play = !play; $('play').textContent = play ? 'Pause' : 'Play'; };
+let on = false; $('snd').onclick = () => { if (!on) { audio.unlock(); audio.setActive(true); on = true; } else on = !audio.toggle() ? false : true; $('snd').textContent = on ? 'Mute' : 'Sound'; };
+$('c').addEventListener('pointerdown', (e) => { const r = $('c').getBoundingClientRect(); if (mural.tap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)) audio.tap(); });
+const draw = () => { mural.setTime(t); renderer.render(scene, cam); };
+window.__setT = (v) => { play = false; t = v; draw(); }; window.__mural = mural; window.__draw = draw;
+// frame-time probe: CPU + GPU cost of n frames
+window.__bench = (n = 120) => { const gl = renderer.getContext(), a = performance.now(); const px = new Uint8Array(4); for (let i = 0; i < n; i++) { mural.setTime((i / n) * DUR); renderer.render(scene, cam); } gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const all = (performance.now() - a) / n; const b = performance.now(); for (let i = 0; i < n; i++) mural.setTime((i / n) * DUR); return { msPerFrame: all, cpuMs: (performance.now() - b) / n, tris: mural.tris() }; };
+(function loop(now) { const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now; if (play) { t = (t + dt) % DUR; audio.tick(t); $('seek').value = t; } draw(); requestAnimationFrame(loop); })(performance.now());
+window.__ready = true;
+</script></body></html>

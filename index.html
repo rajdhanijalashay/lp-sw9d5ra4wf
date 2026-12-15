@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1d3a4c">
+<title>Lift: a living mural</title>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<link rel="modulepreload" href="./vendor/three.module.js">
+<style>
+  :root { --cream: #f1dcc6; --orange: #d9632e; --plum: #59334b; --deep: #1d3a4c; --blue: #3a6480; }
+  html, body { margin: 0; height: 100%; background: #0e1c25; overflow: hidden; color: var(--cream); font-family: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  #ar { position: fixed; inset: 0; overflow: hidden; }
+  #ar video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #ar canvas { position: absolute; inset: 0; }
+  #intro { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 28px; text-align: center; background: linear-gradient(#4b6f7c, var(--blue) 45%, var(--deep)); }
+  #intro img { width: min(62vw, 300px, 46vh); border-radius: 2px; box-shadow: 0 22px 50px #0009; }
+  #intro h1 { margin: 10px 0 0; font-size: 44px; line-height: 1; letter-spacing: -.01em; font-weight: 700; }
+  #intro p { margin: 0; max-width: 320px; font-size: 16px; line-height: 1.45; color: #e6cdb4; }
+  #status { display: inline-flex; gap: 10px; align-items: center; justify-content: center; }
+  #status i { width: 9px; height: 9px; background: var(--orange); display: inline-block; animation: climb 1s infinite cubic-bezier(.4,0,.2,1); }
+  #status i:nth-child(2) { animation-delay: .12s } #status i:nth-child(3) { animation-delay: .24s }
+  @keyframes climb { 0%, 100% { transform: translateY(3px) } 50% { transform: translateY(-5px) } }
+  .btn { margin-top: 6px; font: 600 17px "Avenir Next", Avenir, system-ui, sans-serif; color: #fff5ea; background: var(--orange); border: 0; border-radius: 999px; padding: 14px 32px; text-decoration: none; }
+  .link { color: var(--cream); font-size: 15px; text-underline-offset: 3px; }
+  .pill { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); display: none; padding: 10px 18px; border-radius: 999px; background: #14293599; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-size: 15px; white-space: nowrap; pointer-events: none; }
+  #hint { top: calc(16px + env(safe-area-inset-top)); } #sound { bottom: calc(82px + env(safe-area-inset-bottom)); }
+  #hud { position: fixed; z-index: 15; right: 14px; bottom: calc(18px + env(safe-area-inset-bottom)); display: none; gap: 10px; }
+  #hud button { width: 46px; height: 46px; border-radius: 50%; border: 0; background: #14293599; color: var(--cream); display: grid; place-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #hud svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #err { color: #ffd9c2; font-size: 15px; line-height: 1.45; max-width: 320px; display: none; }
+  @media (orientation: landscape) and (max-height: 520px) { #sound { bottom: calc(22px + env(safe-area-inset-bottom)); } #intro { flex-flow: row wrap; align-content: center; gap: 10px 28px; } #intro img { width: auto; height: 62vh; } }
+  @media (prefers-reduced-motion: reduce) { #status i { animation: none } }
+</style>
+</head>
+<body>
+<div id="ar"></div>
+<div id="intro">
+  <img src="poster.jpg" alt="Mural of seven people helping each other climb three blue blocks">
+  <h1>Lift</h1>
+  <p id="status"><span><i></i> <i></i> <i></i></span> Starting the camera</p>
+  <div id="err" role="alert"></div>
+  <button id="retry" class="btn" style="display:none">Try again</button>
+  <a id="nocam" class="link" href="preview.html" style="display:none">Watch it without the camera</a>
+</div>
+<div id="hint" class="pill">Point your camera at the mural</div>
+<div id="sound" class="pill">Tap anywhere for sound</div>
+<div id="hud">
+  <button id="mute" aria-label="Turn sound on"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path id="waves" d="M16 9l5 6M21 9l-5 6"/></svg></button>
+  <button id="replay" aria-label="Start again"><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4 4v4.5h4.5"/></svg></button>
+</div>
+<script>
+// If a script never arrives (weak signal), reload it up to twice, then say so. Plain script: it runs even when the modules do not.
+(function () {
+  var key = 'lift-try', tries = +(sessionStorage.getItem(key) || 0), done = false, $ = function (i) { return document.getElementById(i); };
+  function trouble() {
+    if (done || window.__booted) return; done = true;
+    if (tries < 2) { sessionStorage.setItem(key, tries + 1); setTimeout(function () { location.reload(); }, 700 * (tries + 1)); return; }
+    sessionStorage.removeItem(key); $('status').style.display = 'none'; $('err').style.display = 'block';
+    $('err').textContent = 'The mural did not finish loading. Check your connection, then tap Try again.';
+    $('retry').style.display = 'inline-block'; $('retry').onclick = function () { location.reload(); };
+  }
+  addEventListener('error', function (e) { var t = e.target; if (!window.__booted && (t === window || (t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')))) trouble(); }, true);
+  addEventListener('unhandledrejection', function () { trouble(); });
+  setTimeout(trouble, 30000); // nothing after 30 s
+  addEventListener('load', function () { setTimeout(function () { if (window.__booted) sessionStorage.removeItem(key); }, 1000); });
+})();
+</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
